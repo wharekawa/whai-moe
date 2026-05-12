@@ -1,0 +1,29 @@
+#version 450
+/*
+ * dequant_q4.comp — 4-bit weight dequantisation kernel.
+ *
+ * Unpacks U32 packed 4-bit values to FP16, applies per-group scale + bias.
+ * Standalone (debug + correctness testing); the fused moe_matmul kernel
+ * dequantises inline.
+ *
+ * v0.1 SCAFFOLD: stub.
+ */
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) readonly  buffer InW  { uint  w[];  } IW;
+layout(set = 0, binding = 1) readonly  buffer InS  { float s[];  } IS;
+layout(set = 0, binding = 2) readonly  buffer InB  { float b[];  } IB;
+layout(set = 0, binding = 3) writeonly buffer Out  { float o[];  } O;
+
+layout(push_constant) uniform Push {
+    uint num_elements;
+    uint group_size;
+} P;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= P.num_elements) return;
+    /* TODO Phase 3: unpack idx-th 4-bit value, multiply by scale, add bias. */
+    O.o[idx] = 0.0;
+}

@@ -1,0 +1,24 @@
+#version 450
+/*
+ * rope.comp — Rotary position embedding, partial (25% of head_dim).
+ *
+ * Used only by the 15 full-attention layers; linear attention does not RoPE.
+ *
+ * v0.1 SCAFFOLD: stub.
+ */
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) buffer QK { float qk[]; } QK_;
+
+layout(push_constant) uniform Push {
+    uint position;
+    uint rotary_dim;
+    float theta;
+} P;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= P.rotary_dim / 2) return;
+    /* TODO Phase 3: compute cos/sin from position and theta, rotate pairs. */
+}

@@ -1,0 +1,37 @@
+# Build artifacts
+*.o
+*.d
+*.spv
+vulkan_infer/infer
+cuda_infer/infer_cuda
+build/
+
+# Model weights (huge, not in git)
+model_weights.bin
+model_weights.json
+packed_experts/
+packed_experts_2bit/
+packed_experts_lz4/
+*.safetensors
+vocab.bin
+tokenizer.bin
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+core.*

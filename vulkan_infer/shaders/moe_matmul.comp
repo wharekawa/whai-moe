@@ -1,0 +1,37 @@
+#version 450
+/*
+ * moe_matmul.comp — 4-bit MoE matrix-vector multiply with FMA.
+ *
+ * This is the CRITICAL performance kernel. Port target: Flash-MoE shaders.metal
+ * "moe_matvec_q4" workgroup pattern, adapted to Vulkan/GLSL.
+ *
+ * v0.1 SCAFFOLD: stub that compiles but does no work. Phase 3 fills this in.
+ *
+ * Layout (matches packed expert format):
+ *   weight buffer: U32 packed 4-bit values, group size 64
+ *   scales:        BF16 per (output_row, group)
+ *   biases:        BF16 per (output_row, group)
+ *   input vector:  FP16 [in_features]
+ *   output vector: FP32 [out_features]
+ */
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer Weights { uint   w[]; }   W;
+layout(set = 0, binding = 1) readonly buffer Scales  { float  s[]; }   S;
+layout(set = 0, binding = 2) readonly buffer Biases  { float  b[]; }   B;
+layout(set = 0, binding = 3) readonly buffer InVec   { float  x[]; }   X;
+layout(set = 0, binding = 4) writeonly buffer OutVec { float  y[]; }   Y;
+
+layout(push_constant) uniform Push {
+    uint in_features;
+    uint out_features;
+    uint group_size;
+} P;
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= P.out_features) return;
+    /* TODO Phase 3: dequantise 4-bit, FMA into accumulator, write Y[row]. */
+    Y.y[row] = 0.0;
+}

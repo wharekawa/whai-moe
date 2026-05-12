@@ -1,0 +1,35 @@
+#version 450
+/*
+ * attention.comp — handles BOTH GatedDeltaNet (linear, 45 layers) and
+ * full multi-head attention (15 layers). Path selected via push constant.
+ *
+ * GatedDeltaNet update:
+ *   S_t = beta_t * (S_{t-1} + delta_t * v_t * k_t^T)
+ *   o_t = S_t * q_t
+ *
+ * Full attention: standard QKV-scaled-dot-product + partial RoPE (25%).
+ *
+ * v0.1 SCAFFOLD: stub.
+ */
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) readonly  buffer Q  { float q[]; } Q_;
+layout(set = 0, binding = 1) readonly  buffer K  { float k[]; } K_;
+layout(set = 0, binding = 2) readonly  buffer V  { float v[]; } V_;
+layout(set = 0, binding = 3) buffer State        { float s[]; } STATE;
+layout(set = 0, binding = 4) writeonly buffer Out { float o[]; } O_;
+
+layout(push_constant) uniform Push {
+    uint is_full_attention;   /* 0=linear, 1=full */
+    uint seq_len;
+    uint head_dim;
+    uint num_heads;
+    float rope_theta;
+} P;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    /* TODO Phase 3: implement both paths. */
+    O_.o[i] = 0.0;
+}

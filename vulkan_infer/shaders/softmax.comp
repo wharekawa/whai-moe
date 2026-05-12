@@ -1,0 +1,23 @@
+#version 450
+/*
+ * softmax.comp — numerically stable softmax for routing logits and attention.
+ *
+ * v0.1 SCAFFOLD: stub.
+ */
+
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) buffer InOut { float x[]; } X;
+
+layout(push_constant) uniform Push {
+    uint n;
+} P;
+
+shared float scratch[256];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    if (tid >= P.n) return;
+    /* TODO Phase 3: parallel-reduce max, subtract, exp, parallel-reduce sum. */
+    X.x[tid] = X.x[tid];
+}
