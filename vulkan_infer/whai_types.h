@@ -123,14 +123,26 @@ typedef struct {
     char    *name;
     size_t   offset;          /* byte offset into model_weights.bin */
     size_t   size;
-    int      dtype;           /* 0=FP32 1=FP16 2=BF16 3=U32(4-bit packed) */
+    char     dtype[8];        /* "F32" "F16" "BF16" "U32" (4-bit packed) */
     int      ndim;
-    int64_t  shape[4];
+    int      shape[4];
 } TensorInfo;
 
+/* Hash table for O(1) tensor lookup. FNV-1a, open addressing, linear probe.
+ * 8192 buckets = ~4× safetensors count of 2092. */
+#define TENSOR_HT_SIZE 8192
+
 typedef struct {
-    TensorInfo *entries;
-    int         count;
+    const char *key;
+    TensorInfo *value;
+} TensorHTEntry;
+
+typedef struct {
+    TensorInfo    *entries;
+    int            count;
+    int            capacity;
+    TensorHTEntry  ht[TENSOR_HT_SIZE];
+    int            ht_built;
 } TensorManifest;
 
 typedef struct {

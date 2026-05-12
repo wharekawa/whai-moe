@@ -182,6 +182,7 @@ int vk_ctx_init(VulkanCtx *ctx, int enable_validation) {
     };
     VkDescriptorPoolCreateInfo dpi = {
         .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
         .maxSets       = 128,
         .poolSizeCount = 2,
         .pPoolSizes    = pool_sizes,

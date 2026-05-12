@@ -29,7 +29,7 @@ else
   GLSL_FLAGS := -O --target-env=vulkan1.2
 endif
 
-SRCS  = io_pool.c vulkan_ctx.c expert_stream.c weights.c infer.c
+SRCS  = io_pool.c vulkan_ctx.c vk_kernel.c expert_stream.c expert_forward.c whai_json.c manifest.c kernels.c weights.c infer.c
 OBJS  = $(SRCS:.c=.o)
 DEPS  = $(SRCS:.c=.d)
 BIN   = infer

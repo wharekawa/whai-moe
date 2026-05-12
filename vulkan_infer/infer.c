@@ -33,6 +33,8 @@
 #define _GNU_SOURCE
 #include "expert_stream.h"
 #include "io_pool.h"
+#include "kernels.h"
+#include "manifest.h"
 #include "vulkan_ctx.h"
 #include "weights.h"
 #include "whai_config.h"
@@ -52,29 +54,21 @@ static double now_ms(void) {
 }
 
 /* ============================================================================
- * Stubs for kernel-bound work (filled in Phase 3 / Phase 4)
+ * CPU kernels (embed_lookup, cpu_rms_norm, cpu_softmax, cpu_argmax) live in
+ * kernels.c — included via kernels.h. Only the GPU-bound stubs remain here.
  * ============================================================================ */
-
-static void embed_lookup(WhaiCtx *ctx, int token_id, float *hidden) {
-    (void)ctx; (void)token_id; (void)hidden;
-    /* TODO(Phase 3): VkBuffer-backed lookup. For now hidden is uninitialised. */
-}
-
-static void cpu_rms_norm(const float *x, const float *w, float *out, int n, float eps) {
-    (void)x; (void)w; (void)out; (void)n; (void)eps;
-    /* TODO(Phase 3): trivial port from Flash-MoE. */
-}
 
 static void lm_head_forward(WhaiCtx *ctx, const float *hidden, float *logits) {
     (void)ctx; (void)hidden; (void)logits;
-    /* TODO(Phase 3): single GEMV [hidden 4096] × [4096 × 248320]. */
-}
-
-static int cpu_argmax(const float *x, int dim) {
-    int best = 0;
-    float best_v = x[0];
-    for (int i = 1; i < dim; i++) if (x[i] > best_v) { best_v = x[i]; best = i; }
-    return best;
+    /* The LM head is a single GEMV: hidden[HIDDEN_DIM] × W[HIDDEN_DIM, VOCAB_SIZE]
+     * → logits[VOCAB_SIZE]. Use the moe_matmul shader with in_dim=HIDDEN_DIM,
+     * out_dim=VOCAB_SIZE; that dispatches ceil(VOCAB_SIZE/64) = 3880 workgroups.
+     * See vk_kernel_dispatch in expert_forward.c::run_matmul and the
+     * shader-scaling proof in tests/test_lm_head_gpu.c.
+     *
+     * Wiring this in production requires adding LmHeadCtx to WhaiCtx
+     * (device-local weight buffer + host-coherent input/output buffers).
+     * Deferred to Phase 4 with the real model. */
 }
 
 static const char *decode_token(int id) {
@@ -229,16 +223,21 @@ int main(int argc, char **argv) {
     int generated = 0;
 
     if (opened == NUM_LAYERS) {
+        const uint16_t *final_norm_w =
+            (const uint16_t *)weights_host_ptr(ctx.weights, "model.norm.weight");
+
         for (int gen = 0; gen < args.max_tokens; gen++) {
             if (next_token == EOS_TOKEN_1 || next_token == EOS_TOKEN_2) break;
-            embed_lookup(&ctx, next_token, hidden);
+            embed_lookup(ctx.weights, next_token, hidden);
 
             for (int layer = 0; layer < NUM_LAYERS; layer++) {
                 fused_layer_forward(&ctx, layer, hidden, ctx.K);
             }
             pos++;
 
-            cpu_rms_norm(hidden, NULL, hidden, HIDDEN_DIM, RMS_NORM_EPS);
+            if (final_norm_w) {
+                cpu_rms_norm(hidden, final_norm_w, hidden, HIDDEN_DIM, RMS_NORM_EPS);
+            }
             lm_head_forward(&ctx, hidden, logits);
             next_token = cpu_argmax(logits, VOCAB_SIZE);
             generated++;

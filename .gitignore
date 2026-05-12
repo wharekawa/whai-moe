@@ -5,6 +5,7 @@
 vulkan_infer/infer
 cuda_infer/infer_cuda
 build/
+tests/build/
 
 # Model weights (huge, not in git)
 model_weights.bin

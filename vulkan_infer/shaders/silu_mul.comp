@@ -1,0 +1,32 @@
+#version 450
+/*
+ * silu_mul.comp — element-wise SwiGLU activation half:
+ *
+ *     out[i] = silu(gate[i]) * up[i]
+ *     silu(x) = x * sigmoid(x) = x / (1 + exp(-x))
+ *
+ * One thread per element. Dispatch ceil(n/64) workgroups.
+ *
+ * Used by fused_expert_forward between the gate/up matmuls and the down matmul.
+ */
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer GateBuf { float g[]; } G;
+layout(set = 0, binding = 1) readonly  buffer UpBuf   { float u[]; } U;
+layout(set = 0, binding = 2) writeonly buffer OutBuf  { float o[]; } O;
+
+layout(push_constant) uniform Push {
+    uint n;
+} P;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= P.n) return;
+    float g = G.g[i];
+    /* numerically stable silu: x * sigmoid(x).
+     * For x very negative, exp(-x) overflows; use the algebraic identity
+     * silu(x) = x * sigmoid(x) and rely on exp's saturation behaviour. */
+    float silu = g / (1.0 + exp(-g));
+    O.o[i] = silu * U.u[i];
+}

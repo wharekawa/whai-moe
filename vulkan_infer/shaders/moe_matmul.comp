@@ -1,37 +1,72 @@
 #version 450
 /*
- * moe_matmul.comp — 4-bit MoE matrix-vector multiply with FMA.
+ * moe_matmul.comp — float32 matrix-vector multiply with shared-memory tiling.
  *
- * This is the CRITICAL performance kernel. Port target: Flash-MoE shaders.metal
- * "moe_matvec_q4" workgroup pattern, adapted to Vulkan/GLSL.
+ *   out[i] = Σ_k  W[i, k] * x[k]      for i in [0, out_dim)
  *
- * v0.1 SCAFFOLD: stub that compiles but does no work. Phase 3 fills this in.
+ * Weights are pre-dequantised float32 (output of dequant_q4.comp). This is the
+ * HOT kernel — called 3× per expert (gate_proj, up_proj, down_proj) plus once
+ * for lm_head. Speed is everything.
  *
- * Layout (matches packed expert format):
- *   weight buffer: U32 packed 4-bit values, group size 64
- *   scales:        BF16 per (output_row, group)
- *   biases:        BF16 per (output_row, group)
- *   input vector:  FP16 [in_features]
- *   output vector: FP32 [out_features]
+ * Dispatch: (ceil(out_dim/64), 1, 1) workgroups × local_size_x=64 threads.
+ *   gl_WorkGroupID.x       = workgroup index → owns output rows [wg*64, wg*64+63]
+ *   gl_LocalInvocationID.x = tid within workgroup → owns output row = wg*64 + tid
+ *
+ * Cooperative tile pattern: all 64 threads load 256 input elements into shared
+ * memory (4 elements per thread), then each row's dot product reads from shared
+ * (cache-friendly broadcast) and its own contiguous slice of weight memory.
+ *
+ * Memory pattern per chunk:
+ *   - input:   1 × 256 floats from global per workgroup (coalesced) → broadcast
+ *   - weight: 64 × 256 floats from global per workgroup (one row per thread)
+ *   - output:  written once at the end
+ *
+ * NOTE on push vs specialization constants:
+ *   The mission spec mentioned specialization constants for N (out_dim). We
+ *   use push constants instead so a single pipeline serves all of inference's
+ *   N values {1024, 4096, 248320, ...}. Pipeline-per-N can be added in v0.2
+ *   if profiling shows a real win.
  */
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) readonly buffer Weights { uint   w[]; }   W;
-layout(set = 0, binding = 1) readonly buffer Scales  { float  s[]; }   S;
-layout(set = 0, binding = 2) readonly buffer Biases  { float  b[]; }   B;
-layout(set = 0, binding = 3) readonly buffer InVec   { float  x[]; }   X;
-layout(set = 0, binding = 4) writeonly buffer OutVec { float  y[]; }   Y;
+layout(set = 0, binding = 0) readonly  buffer WeightBuf { float w[]; } W;
+layout(set = 0, binding = 1) readonly  buffer InputBuf  { float x[]; } X;
+layout(set = 0, binding = 2) writeonly buffer OutputBuf { float y[]; } Y;
 
 layout(push_constant) uniform Push {
-    uint in_features;
-    uint out_features;
-    uint group_size;
+    uint in_dim;
+    uint out_dim;
 } P;
 
+shared float tile[256];
+
 void main() {
-    uint row = gl_GlobalInvocationID.x;
-    if (row >= P.out_features) return;
-    /* TODO Phase 3: dequantise 4-bit, FMA into accumulator, write Y[row]. */
-    Y.y[row] = 0.0;
+    uint tid = gl_LocalInvocationID.x;
+    uint row = gl_WorkGroupID.x * 64u + tid;
+
+    float acc = 0.0;
+
+    /* Iterate over input vector in 256-element chunks (shared-memory tiles). */
+    for (uint chunk_start = 0u; chunk_start < P.in_dim; chunk_start += 256u) {
+
+        /* ── Cooperative tile load (all 64 threads participate) ── */
+        for (uint k = 0u; k < 4u; k++) {
+            uint idx = chunk_start + tid * 4u + k;
+            tile[tid * 4u + k] = (idx < P.in_dim) ? X.x[idx] : 0.0;
+        }
+        barrier();
+
+        /* ── Per-row dot product over this tile ── */
+        if (row < P.out_dim) {
+            uint remaining = P.in_dim - chunk_start;
+            uint end       = (remaining < 256u) ? remaining : 256u;
+            for (uint k = 0u; k < end; k++) {
+                acc = fma(W.w[row * P.in_dim + chunk_start + k], tile[k], acc);
+            }
+        }
+        barrier();
+    }
+
+    if (row < P.out_dim) Y.y[row] = acc;
 }

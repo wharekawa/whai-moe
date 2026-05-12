@@ -14,6 +14,7 @@
 
 #define _GNU_SOURCE
 #include "weights.h"
+#include "manifest.h"
 #include "vulkan_ctx.h"
 
 #include <errno.h>
@@ -24,20 +25,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-static TensorManifest *load_manifest_stub(const char *path) {
-    /* Stub for v0.1 scaffold; full parser ported in Phase 3. */
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        fprintf(stderr, "[weights] manifest not found: %s (stub mode)\n", path);
-        TensorManifest *m = calloc(1, sizeof(*m));
-        return m;
-    }
-    fclose(f);
-    TensorManifest *m = calloc(1, sizeof(*m));
-    fprintf(stderr, "[weights] manifest stub: parser ported in Phase 3\n");
-    return m;
-}
 
 WeightFile *weights_open(VulkanCtx *vk,
                          const char *bin_path,
@@ -62,7 +49,10 @@ WeightFile *weights_open(VulkanCtx *vk,
     WeightFile *wf = calloc(1, sizeof(*wf));
     wf->data     = data;
     wf->size     = (size_t)st.st_size;
-    wf->manifest = load_manifest_stub(json_path);
+    wf->manifest = manifest_load(json_path);
+    if (!wf->manifest) {
+        fprintf(stderr, "[weights] manifest load failed; weights will be inaccessible by name\n");
+    }
 
     fprintf(stderr, "[weights] mmap'd %.2f GB from %s\n", wf->size / 1e9, bin_path);
 
@@ -88,28 +78,16 @@ void weights_close(VulkanCtx *vk, WeightFile *wf) {
     if (!wf) return;
     if (wf->device_buf) vk_free_buffer(vk, wf->device_buf, wf->device_mem);
     if (wf->data)       munmap(wf->data, wf->size);
-    if (wf->manifest) {
-        for (int i = 0; i < wf->manifest->count; i++) free(wf->manifest->entries[i].name);
-        free(wf->manifest->entries);
-        free(wf->manifest);
-    }
+    manifest_free(wf->manifest);
     free(wf);
 }
 
 void *weights_host_ptr(WeightFile *wf, const char *name) {
-    if (!wf || !wf->manifest) return NULL;
-    for (int i = 0; i < wf->manifest->count; i++) {
-        if (strcmp(wf->manifest->entries[i].name, name) == 0)
-            return (char *)wf->data + wf->manifest->entries[i].offset;
-    }
-    return NULL;
+    if (!wf) return NULL;
+    TensorInfo *t = manifest_find(wf->manifest, name);
+    return t ? (char *)wf->data + t->offset : NULL;
 }
 
 TensorInfo *weights_info(WeightFile *wf, const char *name) {
-    if (!wf || !wf->manifest) return NULL;
-    for (int i = 0; i < wf->manifest->count; i++) {
-        if (strcmp(wf->manifest->entries[i].name, name) == 0)
-            return &wf->manifest->entries[i];
-    }
-    return NULL;
+    return wf ? manifest_find(wf->manifest, name) : NULL;
 }

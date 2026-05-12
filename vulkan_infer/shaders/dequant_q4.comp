@@ -2,28 +2,64 @@
 /*
  * dequant_q4.comp — 4-bit weight dequantisation kernel.
  *
- * Unpacks U32 packed 4-bit values to FP16, applies per-group scale + bias.
- * Standalone (debug + correctness testing); the fused moe_matmul kernel
- * dequantises inline.
+ * Layout (matches the Flash-MoE packed expert/embedding format):
+ *   W[]  : uint32, packs 8 nibbles per word, lowest nibble = element 0
+ *   S[]  : uint32, packs 2 BF16 per word, low-16 = even-index scale
+ *   B[]  : uint32, packs 2 BF16 per word, low-16 = even-index bias
+ *   O[]  : float32, one element per (group, lane)
  *
- * v0.1 SCAFFOLD: stub.
+ * The 3 input bindings (W/S/B) MAY all point at the same packed-expert
+ * buffer with different word offsets (gate_proj, up_proj, down_proj all
+ * live in one 7 MB block — see whai_config.h *_OFF constants). The shader
+ * adds {w,s,b}_start_u32 to every index so a single VkBuffer + 3 different
+ * push-constant tuples runs all 3 sub-dequants on one expert.
+ *
+ * Dispatch: (num_groups, 1, 1) × local_size_x = group_size (= 64).
+ *
+ * Math (matches kernels.c::dequant_q4_row exactly):
+ *     out[g, tid] = float(nibble) * scale[g] + bias[g]
  */
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) readonly  buffer InW  { uint  w[];  } IW;
-layout(set = 0, binding = 1) readonly  buffer InS  { float s[];  } IS;
-layout(set = 0, binding = 2) readonly  buffer InB  { float b[];  } IB;
-layout(set = 0, binding = 3) writeonly buffer Out  { float o[];  } O;
+layout(set = 0, binding = 0) readonly buffer WPacked  { uint  w[]; } W;
+layout(set = 0, binding = 1) readonly buffer SPacked  { uint  s[]; } S;
+layout(set = 0, binding = 2) readonly buffer BPacked  { uint  b[]; } B;
+layout(set = 0, binding = 3) writeonly buffer OutBuf  { float o[]; } O;
 
 layout(push_constant) uniform Push {
-    uint num_elements;
+    uint num_groups;
     uint group_size;
+    uint packed_per_group;
+    uint w_start_u32;     /* base index into W.w[]  (uint32 units) */
+    uint s_start_u32;     /* base index into S.s[]  */
+    uint b_start_u32;     /* base index into B.b[]  */
+    uint out_start_f32;   /* base index into O.o[]  (float units)  */
 } P;
 
+float bf16_to_f32(uint bf16) {
+    return uintBitsToFloat((bf16 & 0xFFFFu) << 16);
+}
+
+uint bf16_pick(uint word, uint pick_hi) {
+    return (pick_hi != 0u) ? (word >> 16) : (word & 0xFFFFu);
+}
+
 void main() {
-    uint idx = gl_GlobalInvocationID.x;
-    if (idx >= P.num_elements) return;
-    /* TODO Phase 3: unpack idx-th 4-bit value, multiply by scale, add bias. */
-    O.o[idx] = 0.0;
+    uint g   = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    if (g >= P.num_groups) return;
+    if (tid >= P.group_size) return;
+
+    uint w_idx       = P.w_start_u32 + g * P.packed_per_group + (tid >> 3u);
+    uint nibble_pos  = tid & 7u;
+    uint packed      = W.w[w_idx];
+    uint nibble      = (packed >> (nibble_pos * 4u)) & 0xFu;
+
+    uint  s_word = S.s[P.s_start_u32 + (g >> 1u)];
+    uint  b_word = B.b[P.b_start_u32 + (g >> 1u)];
+    float scale  = bf16_to_f32(bf16_pick(s_word, g & 1u));
+    float bias   = bf16_to_f32(bf16_pick(b_word, g & 1u));
+
+    O.o[P.out_start_f32 + g * P.group_size + tid] = float(nibble) * scale + bias;
 }
