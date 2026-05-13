@@ -3,6 +3,7 @@
 *.d
 *.spv
 vulkan_infer/infer
+cuda_infer/infer
 cuda_infer/infer_cuda
 build/
 tests/build/

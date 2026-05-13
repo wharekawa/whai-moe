@@ -15,9 +15,6 @@ vulkan:
 	$(MAKE) -C vulkan_infer
 
 cuda:
-	@if [ ! -d cuda_infer ] || [ -z "$$(ls -A cuda_infer/*.cu 2>/dev/null)" ]; then \
-	    echo "CUDA backend not yet implemented (Phase 3)."; exit 1; \
-	fi
 	$(MAKE) -C cuda_infer
 
 test:

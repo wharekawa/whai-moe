@@ -122,6 +122,45 @@ run_gpu_test "test_moe_matmul_gpu" "$SRC_DIR/shaders/moe_matmul.spv"  "test_moe_
 run_gpu_test "test_lm_head_gpu"    "$SRC_DIR/shaders/moe_matmul.spv"  "test_lm_head_gpu.c"
 
 # ────────────────────────────────────────────────────────────────────
+# CUDA tests — build with nvcc if available, otherwise skip cleanly.
+# ────────────────────────────────────────────────────────────────────
+NVCC="${NVCC:-/usr/local/cuda-12.8/bin/nvcc}"
+if [ -x "$NVCC" ]; then
+    CUDA_INC="-I../cuda_infer -I../cuda_infer/kernels -I../vulkan_infer"
+    NVCCFLAGS="-arch=sm_120 -std=c++17 --use_fast_math -O3 $CUDA_INC"
+
+    run_cuda_test() {
+        local name="$1"; shift
+        local src="$1"; shift
+        local extras="$@"
+        echo "Building $name (nvcc)..."
+        "$NVCC" $NVCCFLAGS \
+            $extras \
+            "$src" \
+            -o "$BUILD_DIR/$name" -lcudart -lpthread -lm 2>&1 | grep -v "stringop-truncation" | tail -10
+
+        set +e
+        "$BUILD_DIR/$name"
+        rc=$?
+        set -e
+        case $rc in
+            0)  echo "  ✓ $name"; pass=$((pass+1)) ;;
+            77) echo "  ⊘ $name (skipped — no CUDA device)" ;;
+            *)  echo "  ✗ $name"; fail=$((fail+1)) ;;
+        esac
+        echo
+    }
+
+    run_cuda_test "test_cuda_dequant" "test_cuda_dequant.cu"
+    run_cuda_test "test_cuda_matmul"  "test_cuda_matmul.cu"
+    # The expert test also needs cuda_ctx.cu compiled in:
+    run_cuda_test "test_cuda_expert" "test_cuda_expert.cu" "../cuda_infer/cuda_ctx.cu"
+else
+    echo "  ⊘ CUDA tests skipped — nvcc not found at $NVCC"
+    echo
+fi
+
+# ────────────────────────────────────────────────────────────────────
 # test_expert_gpu — full SSD→dequant→3-matmul+silu pipeline.
 # Builds with expert_forward.c so it links extra modules.
 # ────────────────────────────────────────────────────────────────────
